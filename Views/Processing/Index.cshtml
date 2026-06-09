@@ -1,0 +1,114 @@
+@{
+    ViewData["Title"] = "Real-time Processing Dashboard";
+}
+
+<div class="container py-4">
+    <h2 class="mb-3">GameStop Real-time Processing Dashboard</h2>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5 class="card-title">Submit Event</h5>
+            <form id="eventForm" class="row g-3">
+                <div class="col-md-4">
+                    <label for="eventType" class="form-label">Event Type</label>
+                    <input id="eventType" class="form-control" placeholder="InventoryUpdated" required />
+                </div>
+                <div class="col-md-4">
+                    <label for="source" class="form-label">Source</label>
+                    <input id="source" class="form-control" value="GameStop.Web" />
+                </div>
+                <div class="col-md-12">
+                    <label for="payload" class="form-label">Payload (JSON/Text)</label>
+                    <textarea id="payload" class="form-control" rows="3" placeholder="{ "sku": "ABC123", "qty": 10 }"></textarea>
+                </div>
+                <div class="col-12">
+                    <button type="submit" class="btn btn-primary">Submit for Processing</button>
+                </div>
+            </form>
+            <div id="submitResult" class="mt-3 text-success"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            <h5 class="card-title">Live Status</h5>
+            <div class="table-responsive">
+                <table class="table table-striped" id="statusTable">
+                    <thead>
+                        <tr>
+                            <th>EventId</th>
+                            <th>EventType</th>
+                            <th>Status</th>
+                            <th>Message</th>
+                            <th>Timestamp (UTC)</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+<script>
+    const tableBody = document.querySelector("#statusTable tbody");
+    const resultElement = document.getElementById("submitResult");
+
+    function addRow(item) {
+        const row = document.createElement("tr");
+        row.innerHTML = `
+            <td>${item.eventId ?? ""}</td>
+            <td>${item.eventType ?? ""}</td>
+            <td>${item.status ?? ""}</td>
+            <td>${item.message ?? item.resultMessage ?? ""}</td>
+            <td>${item.timestampUtc ?? item.processedUtc ?? ""}</td>
+        `;
+        tableBody.prepend(row);
+    }
+
+    async function loadRecent() {
+        const response = await fetch('/Processing/GetRecentEvents');
+        if (!response.ok) return;
+        const data = await response.json();
+        data.forEach(addRow);
+    }
+
+    document.getElementById("eventForm").addEventListener("submit", async function (e) {
+        e.preventDefault();
+
+        const payload = {
+            eventType: document.getElementById("eventType").value,
+            source: document.getElementById("source").value,
+            payload: document.getElementById("payload").value
+        };
+
+        const response = await fetch('/Processing/SubmitEvent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        const data = await response.json();
+        if (response.ok) {
+            resultElement.className = "mt-3 text-success";
+            resultElement.textContent = `${data.message} EventId: ${data.eventId}`;
+        } else {
+            resultElement.className = "mt-3 text-danger";
+            resultElement.textContent = data.error ?? "Failed to submit event.";
+        }
+    });
+
+    const connection = new signalR.HubConnectionBuilder()
+        .withUrl("/processingHub")
+        .withAutomaticReconnect()
+        .build();
+
+    connection.on("statusUpdated", function (update) {
+        addRow(update);
+    });
+
+    connection.start().catch(err => console.error(err.toString()));
+
+    loadRecent();
+</script>
